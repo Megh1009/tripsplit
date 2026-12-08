@@ -42,9 +42,20 @@ export function splitExact(amount: number, shares: Record<string, number>): Reco
   return Object.fromEntries(entries);
 }
 
-export function isEligible(member: Pick<Member, 'joined_at'|'left_at'>, expenseAt: string | Date): boolean {
-  const when = new Date(expenseAt).getTime();
-  return new Date(member.joined_at).getTime() <= when && (!member.left_at || when < new Date(member.left_at).getTime());
+export function isEligible(member: Pick<Member, 'joined_at'|'left_at'>, expenseAt: string | Date | null | undefined): boolean {
+  const now = Date.now();
+  const parseOrNow = (value: string | Date | null | undefined) => {
+    if (value == null || value === '') return now;
+    const timestamp = new Date(value).getTime();
+    return Number.isFinite(timestamp) ? timestamp : now;
+  };
+  const when = parseOrNow(expenseAt);
+  const joinedAt = parseOrNow(member.joined_at);
+  const leftAt = member.left_at ? new Date(member.left_at).getTime() : Number.NaN;
+  // datetime-local values have minute precision. Allow for a just-created member's
+  // server timestamp to be slightly later than the value represented in the field.
+  const joinToleranceMs = 2 * 60 * 1000;
+  return joinedAt <= when + joinToleranceMs && (!Number.isFinite(leftAt) || when < leftAt);
 }
 
 export function computeShares(expense: Pick<Expense, 'amount_minor'|'expense_at'|'split_type'>, members: Member[], selectedIds: string[], allocation?: Record<string, number>, forceIncluded: string[] = [], actorIsAdmin = false): Share[] {

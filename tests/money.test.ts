@@ -6,6 +6,20 @@ describe('money logic',()=>{
  it('handles one paise and partial split',()=>expect(splitEqual(1,['b','a'])).toEqual({a:1,b:0}));
  it('validates exact allocations',()=>expect(()=>splitExact(100,{a:50,b:40})).toThrow());
  it('excludes late joiners and early leavers',()=>{expect(isEligible({joined_at:'2026-01-02T00:00:00Z',left_at:null},'2026-01-01T00:00:00Z')).toBe(false);expect(isEligible({joined_at:'2025-01-01T00:00:00Z',left_at:'2026-01-01T00:00:00Z'},'2026-01-01T00:00:00Z')).toBe(false)});
+ it('keeps a just-joined member with no leave timestamp eligible at now',()=>{
+   const now=new Date();
+   const joinedAt=new Date(now.getTime()-3_000).toISOString();
+   expect(isEligible({joined_at:joinedAt,left_at:null},now)).toBe(true);
+ });
+ it('tolerates a recent join after datetime-local minute precision and treats invalid expense dates as now',()=>{
+   const now=new Date();
+   const localMinute=new Date(Math.floor(now.getTime()/60_000)*60_000);
+   const joinedAt=new Date(localMinute.getTime()+30_000).toISOString();
+   const member={joined_at:joinedAt,left_at:null};
+   expect(isEligible(member,localMinute)).toBe(true);
+   expect(isEligible(member,'')).toBe(true);
+   expect(isEligible(member,'not a date')).toBe(true);
+ });
  it('simplifies circular balances to zero',()=>expect(simplifyDebts([{member_id:'a',net:0},{member_id:'b',net:0},{member_id:'c',net:0}])).toEqual([]));
  it('balances sum to zero when shares match expenses',()=>{const b=computeBalances([{id:'a'},{id:'b'}],[{id:'e',trip_id:'t',title:'x',amount_minor:100,category:'food',expense_at:'2026-01-01',paid_by:'a',split_type:'equal',is_fixed_cost:false,created_by:'a',created_at:'',updated_at:'',version:1}],[{id:'s1',expense_id:'e',member_id:'a',share_minor:50},{id:'s2',expense_id:'e',member_id:'b',share_minor:50}]);expect(b.reduce((x,y)=>x+y.net,0)).toBe(0)});
  it('accepts a valid full exact split',()=>expect(splitExact(100,{a:25,b:75})).toEqual({a:25,b:75}));

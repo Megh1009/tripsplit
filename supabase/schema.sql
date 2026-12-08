@@ -3,7 +3,7 @@ create extension if not exists pgcrypto;
 create table if not exists public.trips (
  id uuid primary key default gen_random_uuid(), name text not null, origin text not null, destination text not null,
  start_date date not null, end_date date not null, base_currency text not null default 'INR', join_code text not null unique,
- status text not null default 'active' check(status in ('active','closed')), created_at timestamptz not null default now(), version integer not null default 1
+ status text not null default 'active' constraint trips_status_check check(status in ('active','closed','cancelled')), created_at timestamptz not null default now(), version integer not null default 1
 );
 create table if not exists public.members (
  id uuid primary key default gen_random_uuid(), trip_id uuid not null references public.trips(id) on delete cascade,
@@ -42,6 +42,20 @@ create table if not exists public.activity_log (
  id uuid primary key default gen_random_uuid(), trip_id uuid not null references public.trips(id) on delete cascade,
  actor_id uuid references public.members(id) on delete set null, action text not null, subject text not null, created_at timestamptz not null default now()
 );
+
+create or replace function public.reject_cancelled_trip_writes() returns trigger language plpgsql as $$
+begin
+ if exists(select 1 from public.trips where id=new.trip_id and status='cancelled') then
+   raise exception 'Cancelled trips are read-only';
+ end if;
+ return new;
+end $$;
+drop trigger if exists members_cancelled_readonly on public.members;
+create trigger members_cancelled_readonly before insert or update on public.members for each row execute function public.reject_cancelled_trip_writes();
+drop trigger if exists stops_cancelled_readonly on public.stops;
+create trigger stops_cancelled_readonly before insert or update on public.stops for each row execute function public.reject_cancelled_trip_writes();
+drop trigger if exists legs_cancelled_readonly on public.legs;
+create trigger legs_cancelled_readonly before insert or update on public.legs for each row execute function public.reject_cancelled_trip_writes();
 create index if not exists members_trip_idx on public.members(trip_id);
 create index if not exists stops_trip_position_idx on public.stops(trip_id,position);
 create index if not exists expenses_trip_date_idx on public.expenses(trip_id,expense_at desc);
@@ -58,7 +72,7 @@ begin
  if p_split_type not in ('equal','exact','percent','shares') then raise exception 'Invalid split type'; end if;
  select role into v_actor_role from members where id=p_created_by and trip_id=p_trip_id and is_active;
  if v_actor_role is null then raise exception 'Active trip member required'; end if;
- if (select status from trips where id=p_trip_id)='closed' then raise exception 'Trip is closed'; end if;
+ if (select status from trips where id=p_trip_id)<>'active' then raise exception 'Trip is not active'; end if;
  if p_expense_id is null then
    insert into expenses(trip_id,title,amount_minor,category,expense_at,paid_by,split_type,is_fixed_cost,created_by)
    values(p_trip_id,p_title,p_amount_minor,p_category,p_expense_at,p_paid_by,p_split_type,p_is_fixed_cost,p_created_by) returning id into v_id;
@@ -95,16 +109,47 @@ create policy payment_qr_anon_delete on storage.objects for delete to anon using
 
 -- Rewrites stop positions in one transaction and regenerates consecutive legs, preserving modes for unchanged pairs.
 create or replace function public.reorder_stops(p_trip_id uuid, p_stop_ids uuid[]) returns void language plpgsql security definer set search_path=public as $$
-declare i integer; v_id uuid; v_old jsonb;
+declare i integer; v_id uuid; v_old jsonb; v_new_stop uuid; v_inherited_mode text;
 begin
  select coalesce(jsonb_object_agg(from_stop_id::text||':'||to_stop_id::text,mode),'{}'::jsonb) into v_old from legs where trip_id=p_trip_id;
- if cardinality(p_stop_ids)<>(select count(*) from stops where trip_id=p_trip_id) then raise exception 'Stop list is incomplete'; end if;
+ if cardinality(p_stop_ids)<>(select count(*) from stops where trip_id=p_trip_id)
+    or cardinality(p_stop_ids)<>(select count(distinct x) from unnest(p_stop_ids) x)
+    or exists(select 1 from unnest(p_stop_ids) x left join stops s on s.id=x and s.trip_id=p_trip_id where s.id is null)
+ then raise exception 'Stop list is incomplete'; end if;
+ select s.id into v_new_stop from stops s where s.trip_id=p_trip_id
+   and not exists(select 1 from legs l where l.trip_id=p_trip_id and (l.from_stop_id=s.id or l.to_stop_id=s.id))
+   limit 1;
  delete from legs where trip_id=p_trip_id;
+ update stops set position=-position-0.5 where trip_id=p_trip_id;
  for i in 1..cardinality(p_stop_ids) loop update stops set position=i*100 where id=p_stop_ids[i] and trip_id=p_trip_id; end loop;
  for i in 1..cardinality(p_stop_ids)-1 loop
    v_id:=gen_random_uuid();
-   insert into legs(id,trip_id,from_stop_id,to_stop_id,mode) values(v_id,p_trip_id,p_stop_ids[i],p_stop_ids[i+1],coalesce(v_old->>(p_stop_ids[i]::text||':'||p_stop_ids[i+1]::text),'car'));
+   v_inherited_mode:=null;
+   if v_new_stop is not null and p_stop_ids[i]=v_new_stop and i>1 and i<cardinality(p_stop_ids) then
+     v_inherited_mode:=v_old->>(p_stop_ids[i-1]::text||':'||p_stop_ids[i+1]::text);
+   elsif v_new_stop is not null and p_stop_ids[i+1]=v_new_stop and i+1<cardinality(p_stop_ids) then
+     v_inherited_mode:=v_old->>(p_stop_ids[i]::text||':'||p_stop_ids[i+2]::text);
+   end if;
+   insert into legs(id,trip_id,from_stop_id,to_stop_id,mode) values(v_id,p_trip_id,p_stop_ids[i],p_stop_ids[i+1],coalesce(v_old->>(p_stop_ids[i]::text||':'||p_stop_ids[i+1]::text),v_inherited_mode,'car'));
  end loop;
+end $$;
+
+create or replace function public.delete_trip(p_trip_id uuid, p_admin_id uuid) returns void language plpgsql security definer set search_path=public as $$
+begin
+ if not exists(select 1 from members where id=p_admin_id and trip_id=p_trip_id and role='admin') then
+   raise exception 'Trip administrator required';
+ end if;
+ if not exists(select 1 from trips where id=p_trip_id and status='cancelled') then
+   raise exception 'Only cancelled trips can be permanently deleted';
+ end if;
+ delete from expense_shares where expense_id in (select id from expenses where trip_id=p_trip_id);
+ delete from expenses where trip_id=p_trip_id;
+ delete from legs where trip_id=p_trip_id;
+ delete from stops where trip_id=p_trip_id;
+ delete from settlements where trip_id=p_trip_id;
+ delete from activity_log where trip_id=p_trip_id;
+ delete from members where trip_id=p_trip_id;
+ delete from trips where id=p_trip_id;
 end $$;
 
 alter table public.trips enable row level security;
@@ -123,6 +168,7 @@ grant usage on schema public to anon, authenticated;
 grant select,insert,update,delete on all tables in schema public to anon, authenticated;
 grant execute on function public.save_expense(uuid,uuid,text,bigint,text,timestamptz,uuid,text,boolean,uuid,integer,jsonb) to anon,authenticated;
 grant execute on function public.reorder_stops(uuid,uuid[]) to anon,authenticated;
+grant execute on function public.delete_trip(uuid,uuid) to anon,authenticated;
 do $$ begin
  if not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='trips') then alter publication supabase_realtime add table public.trips; end if;
  if not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='members') then alter publication supabase_realtime add table public.members; end if;

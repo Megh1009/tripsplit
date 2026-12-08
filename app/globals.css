@@ -69,6 +69,30 @@ a { color: inherit; }
 .settlement-flow { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr) auto; align-items: center; gap: 12px; }
 .confetti-dot { animation: confetti-fall 1.3s ease-out both; }
 
+/* Modal forms keep high contrast regardless of the active color scheme. */
+.fixed.inset-0 .card { color: #e2e8f0; background: #29265c; border-color: rgba(255,255,255,.2); }
+.fixed.inset-0 input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.fixed.inset-0 textarea,
+.fixed.inset-0 select,
+.payment-profile input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.field-light {
+  color: #0f172a !important;
+  background: #fff !important;
+  color-scheme: light;
+}
+.fixed.inset-0 input::placeholder,
+.fixed.inset-0 textarea::placeholder,
+.payment-profile input::placeholder,
+.field-light::placeholder { color: #94a3b8 !important; opacity: 1; }
+.fixed.inset-0 select option { color: #0f172a !important; background: #fff !important; }
+.fixed.inset-0 label,
+.fixed.inset-0 .text-ink,
+.fixed.inset-0 .text-slate-500,
+.fixed.inset-0 .text-slate-600,
+.fixed.inset-0 .text-slate-700 { color: #e2e8f0 !important; }
+.fixed.inset-0 .modal-cancel { color: #fff !important; background: transparent !important; border: 1px solid #fff !important; }
+.fixed.inset-0 .modal-cancel:hover { background: rgba(255,255,255,.1) !important; }
+
 @keyframes page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes route-flow { to { stroke-dashoffset: -170; background-position-y: 44px; } }
 @keyframes confetti-fall { 0% { transform: translateY(-8px) rotate(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(38px) rotate(180deg); opacity: 0; } }
@@ -81,6 +105,8 @@ a { color: inherit; }
   body { background-image: radial-gradient(rgba(255,255,255,.035) .7px, transparent .7px), radial-gradient(ellipse at 12% 0%, rgba(255,138,42,.08), transparent 38%); }
   .card { background: var(--surface); border-color: var(--border); }
   input, select, textarea { color: var(--text); background-color: #222334; border-color: var(--border) !important; }
+  select, select option { color: #f4f1ff !important; background-color: #222334; }
+  .text-ink { color: #e4e1ff !important; }
   .text-slate-500, .text-slate-600, .text-slate-700 { color: #b9b8ca !important; }
   .border-slate-100, .border-slate-200 { border-color: var(--border) !important; }
   .bg-white { background-color: var(--surface) !important; }
@@ -94,6 +120,7 @@ a { color: inherit; }
   .money-glow { background: linear-gradient(135deg, #3d302c, #362b39 55%, #29283f) !important; }
   .trip-ticket { background-color: var(--surface); }
   .fixed.inset-0 { color: var(--text); }
+  .fixed.inset-0 .card { background: #29265c; }
 }
 @media (max-width: 640px) { .nav { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); } .tab { padding: 10px 8px; font-size: .82rem; } .settlement-flow { gap: 8px; } .app-shell { padding: 18px 15px 112px; } .card { border-radius: 23px; } .hero-sky { border-radius: 30px; } .settlement-flow { grid-template-columns: minmax(0,1fr) auto; } }
 
