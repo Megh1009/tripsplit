@@ -1,67 +1,104 @@
 # TripSplit
 
-TripSplit is a mobile-first group trip planner for routes, shared trip expenses, and simplified settlements. It uses Next.js 14, TypeScript, Tailwind, Supabase Postgres/Realtime, and pure integer minor-unit money calculations.
+## Overview
 
-## Features
+TripSplit helps a group plan a trip route, record shared costs, and see who owes whom. Money calculations are deterministic TypeScript code using integer minor units (paise/cents); no LLM touches money.
 
-- Create a trip and join by short code; member identity is kept in local storage on the current device.
-- Shared route timeline with editable travel modes and adding stops.
-- Add expenses, divide them equally across active trip members, and see live balances and suggested transfers.
-- Supabase Realtime subscriptions with focus and 20-second refresh fallback.
-- Print-friendly trip analysis, installable-app manifest support, currency formatting, and accessible responsive layouts.
-- Atomic expense/share save RPC with stale-version checking; route reorder RPC in the schema.
-- Multiple trips per device, a My Trips home, trip switching, and local-only leave action.
-- Equal, exact amount, percentage, and weighted-share splits with deterministic largest-remainder rounding.
-- Optional member payment QR and UPI ID, with payment links from settlement rows.
+## Live URL
 
-## Stack
+https://tripsplit-fawn-beta.vercel.app
 
-Next.js 14 App Router, TypeScript, Tailwind CSS, Supabase (`@supabase/supabase-js` only), Recharts, dnd-kit, lucide-react, Zod, and Vitest.
+## GitHub link
 
-## Run locally
+https://github.com/Megh1009/tripsplit
+
+## Features mapped to requirements 4.1–4.7
+
+| Requirement | TripSplit capability | Current implementation |
+|---|---|---|
+| 4.1 Trip setup and membership | Create trips, invite by code, join, and keep member identity on the device | Implemented; there is no account login |
+| 4.2 Route planning | Ordered stops, travel legs, insert-position planning, and travel modes | Route editor and insert helper are present |
+| 4.3 Shared expenses | Record who paid, category, date, and fixed/variable cost | Expense entry uses integer minor units |
+| 4.4 Eligibility | Expense participants depend on joined/left timestamps | Late joiners and early leavers are covered by money helper tests |
+| 4.5 Flexible splits | Equal, exact, percentage, and weighted shares | Deterministic allocation and sum checks are tested |
+| 4.6 Balances and settlement | Net balances and simplified suggested transfers | Pure deterministic money helpers |
+| 4.7 Trip analysis | Review trip spending and print-friendly analysis | Analysis view is available; the full original Rajasthan demonstration flow is not included |
+
+## Extra features
+
+- Local-only member identity, multiple trips per device, trip cancellation and restoration.
+- Optional payment QR and UPI profile information.
+- Supabase Realtime updates with periodic refresh fallback.
+- Responsive trip screens and installable web app metadata.
+
+## Tech stack
+
+Next.js 14 App Router, React, TypeScript (`strict`), Tailwind CSS, `@supabase/supabase-js`, Zod, lucide-react, and Vitest. TripSplit does not use `@supabase/ssr` or middleware. Recharts and dnd-kit are not dependencies in the current implementation.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  UI[Next.js pages and components] --> DB[lib/db Supabase JS client]
+  UI --> MONEY[lib/money deterministic minor-unit calculations]
+  DB --> PG[(Supabase Postgres and RPCs)]
+  PG --> RT[Supabase Realtime]
+  RT --> UI
+  DEVICE[localStorage device membership map] --> UI
+```
+
+## Setup
 
 1. Create a Supabase project.
-2. Paste and run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor.
-   For an existing project, run [`supabase/migration_002.sql`](supabase/migration_002.sql) instead to add payment QR storage and new split types.
-3. Copy `.env.example` to `.env.local`, set `NEXT_PUBLIC_SUPABASE_URL`, and set the new `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. `NEXT_PUBLIC_SUPABASE_ANON_KEY` is supported as a fallback for older projects.
-4. Run `npm install`, `npm run dev`, then open http://localhost:3000.
-5. Deploy the repository to Vercel and add the same public Supabase environment variables in Project Settings.
+2. In its SQL Editor, run [`supabase/schema.sql`](supabase/schema.sql) for a fresh install. For an existing project, apply [`supabase/migration_002.sql`](supabase/migration_002.sql), then [`supabase/migration_003.sql`](supabase/migration_003.sql) if the project needs the cancellation and deletion changes.
+3. Copy `.env.example` to `.env.local`. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. The legacy `NEXT_PUBLIC_SUPABASE_ANON_KEY` is used only when the publishable key is absent. `GEMINI_API_KEY` is optional and must remain server-only.
+4. Run `npm install`, then `npm run dev` and open http://localhost:3000.
+5. Deploy to Vercel and add the same public Supabase URL/key environment variables in the project settings.
 
-No Supabase SSR package or middleware is used. The client is anonymous because TripSplit has no login wall. The included permissive RLS policies are designed for this no-auth demo model; use stricter policies and trusted identity before using sensitive production data.
+## How the late-joiner rule works
 
-## How late-joiner and settlement logic works
+A member is eligible for an expense when `joined_at` is no later than the expense time and `left_at` is null or later than that time. The check compares timestamps; invalid or empty expense dates are treated as now. Recently joined timestamps receive a small tolerance because the expense form uses minute-precision local date/time values.
 
-For a given expense timestamp, a member is eligible if `joined_at <= expense_at` and `left_at` is null or later than the expense. Equal splits sort IDs first, assign the floor amount, then give one leftover minor unit to each earliest ID. Balances are paid minus consumed shares; the sum must be zero. Settlement simplification greedily matches the largest debtor to the largest creditor until the remainder is zero.
+| Rajasthan trip day | Expense | Eligible members | Example allocation |
+|---|---|---|---|
+| Day 1 | 1,000 paise shared cost | Aman, who joined on Day 1 | Aman: 1,000 |
+| Day 4 | 1,000 paise shared cost | Aman and Neha, who joined on Day 4 | Aman: 500; Neha: 500 |
+| Day 4 | Same cost | A Day-5 joiner and a member who left on Day 3 are excluded | No shares |
 
-Worked example: a 1,000 paise expense split among three eligible members allocates 334, 333, and 333 paise in stable ID order. Anyone who joined after the expense receives no share by default. The current entry form selects active, already-joined members.
+The example describes the tested rule; the app does not currently ship a Rajasthan scenario seeder.
 
-## Split types
+## How settlement and debt simplification work
 
-- **Equal:** integer division with leftover paise assigned deterministically by member ID.
-- **By amount:** enter each person's exact amount; the allocations must match the expense total.
-- **By percentage:** percentages must total exactly 100. A 1,000 paise expense split 33.33%, 33.33%, and 33.34% allocates 333, 333, and 334 paise.
-- **By shares:** enter positive whole-number weights. A 2:1:1 split of 1,000 paise allocates 500, 250, and 250 paise.
+For each member, net balance is amount paid minus their allocated shares. Net balances must sum to zero. Settlement simplification matches the largest debtor with the largest creditor, emits the smaller outstanding amount as a transfer, and continues until all balances are settled. All values remain integer minor units.
 
-Percent and share calculations use integer weights and the largest-remainder rule, with member ID as the tie-breaker, so stored minor-unit shares always total the expense.
+## Edge cases
 
-## Edge-case checklist
+| Edge case | Handling | Test coverage |
+|---|---|---|
+| Late joiner | Excluded before `joined_at` | `excludes late joiners and early leavers`; Rajasthan-style test |
+| Day-4 joiner | Included from their join timestamp | Rajasthan-style test |
+| Early leaver | Excluded at and after `left_at` | `excludes late joiners and early leavers`; Rajasthan-style test |
+| Admin force-include | Explicit admin force inclusion is accepted | `allows admin force-inclusion...` |
+| Circular A → B → C → A debts | A zero-net cycle needs no transfer | circular debt simplification test |
+| Equal 100 among 3 | Allocates 34, 33, 33 deterministically | `splits 100 minor units equally among three people` |
+| One-paisa split | Stable ID order determines the recipient | one-paisa tests |
+| Percentage split | Largest remainder keeps exact total | percentage allocation tests |
+| Weighted share split | Largest remainder keeps exact total | weighted allocation tests |
 
-- [x] Uneven equal split (1000 / 3) and deterministic remainder.
-- [x] One-paise split.
-- [x] Exact split total validation.
-- [x] Late joiner and early leaver eligibility helper.
-- [x] Shares and net balance zero-sum checks.
-- [x] Expense plus shares atomic save function and stale version rejection.
-- [x] Settlement generation from net balances.
-- [ ] Admin force-inclusion UI and end-to-end server authorization for ineligible shares.
-- [ ] Full Rajasthan demo seeder, including Neha, fixed costs and historical eligibility.
-- [ ] Drag-and-drop stop ordering, member management actions, trip close/reopen, charts and settlement paid-state controls.
+Additional tests cover 1-of-1, 2-of-5, 4-of-8, 7-of-13, and 20-of-20, randomized-range-style totals for percentage and weighted splits, insert-stop positions, and zero-sum balances.
 
-The money helpers cover a compact set of unit cases in `tests/money.test.ts`; the remaining checklist items are not claimed as implemented. This is a functional starter app, not the full feature-complete brief yet.
+## Security notes
 
-## Demo
+The Supabase publishable/legacy anon key is designed to be exposed in browser code; it identifies the project and is not a service-role secret. Database access is governed by the configured Row Level Security policies and RPC checks. This no-login model has important limits: a user can create arbitrary device identities, localStorage is not trusted authentication, and permissive demo policies cannot establish who a real person is. Do not store sensitive data in this deployment without authenticated identity and stricter policies. Never put a service-role key in a `NEXT_PUBLIC_` variable. User text is rendered as React text, not injected HTML. Payment QR upload validation is enforced by the client and the Supabase storage bucket policy.
 
-Manual flow: create a trip, copy the invite code, open the app on another device/browser to join, add route stops and expenses, then compare the Balances tab. The Rajasthan prefilled demo seeder is not implemented yet.
+## Testing
 
-Screenshots: _add screenshots here._  
-Live URL: _add deployment URL here._
+- `npm run lint` checks ESLint.
+- `npm run typecheck` runs TypeScript without emitting files.
+- `npm run test` runs the Vitest suite: **28 tests currently pass**.
+- `npm run build` creates the production build.
+- Coverage command: `npm run test:coverage` (Vitest V8). Latest report: **4.86% statements overall**, **85.79% for `lib/money/index.ts`**, and **100% for `lib/route-insert.ts`**. The overall percentage is low because the React pages and Supabase adapter are not exercised by this unit suite.
+
+## Screenshots
+
+_Add desktop and mobile screenshots here._

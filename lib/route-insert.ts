@@ -3,11 +3,16 @@ import type { Stop } from '@/types';
 export type StopInsertPlan = { orderedIds: string[]; insertIndex: number; position: number };
 
 /** Places a stop after a selectable non-destination stop, preserving route endpoints. */
-export function planStopInsert(stops: Pick<Stop, 'id' | 'position'>[], afterStopId: string): StopInsertPlan {
+export function planStopInsert(
+  stops: Pick<Stop, 'id' | 'position'>[],
+  afterStopId: string,
+): StopInsertPlan {
   const ordered = [...stops].sort((a, b) => a.position - b.position);
-  if (ordered.length < 2) throw new Error('A route needs an origin and destination before inserting a stop.');
+  if (ordered.length < 2)
+    throw new Error('A route needs an origin and destination before inserting a stop.');
   const afterIndex = ordered.findIndex((stop) => stop.id === afterStopId);
-  if (afterIndex < 0 || afterIndex >= ordered.length - 1) throw new Error('Choose a stop before the destination.');
+  if (afterIndex < 0 || afterIndex >= ordered.length - 1)
+    throw new Error('Choose a stop before the destination.');
   const insertIndex = afterIndex + 1;
   const before = ordered[afterIndex];
   const after = ordered[insertIndex];
@@ -26,6 +31,7 @@ export function insertStopId(plan: StopInsertPlan, newStopId: string): string[] 
 
 export function defaultInsertAfterId(stops: Pick<Stop, 'id' | 'position'>[]): string {
   const ordered = [...stops].sort((a, b) => a.position - b.position);
-  if (ordered.length < 2) throw new Error('A route needs an origin and destination before inserting a stop.');
+  if (ordered.length < 2)
+    throw new Error('A route needs an origin and destination before inserting a stop.');
   return ordered[Math.max(0, ordered.length - 2)].id;
 }

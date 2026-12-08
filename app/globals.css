@@ -36,6 +36,8 @@ button { cursor: pointer; transition: transform .18s ease, box-shadow .2s ease, 
 button:active { transform: scale(.97); }
 h1, h2, h3, h4 { font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif; letter-spacing: -.035em; }
 a { color: inherit; }
+.skip-link { position: fixed; z-index: 100; top: 8px; left: 8px; padding: 10px 14px; transform: translateY(-160%); border-radius: 10px; background: #fff; color: #1e1b6b; font-weight: 800; box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+.skip-link:focus { transform: translateY(0); }
 
 .app-shell { max-width: 1240px; margin: auto; padding: 28px 24px 112px; animation: page-in .5s ease both; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 28px; box-shadow: var(--shadow-soft); }
